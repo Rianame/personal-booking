@@ -21,7 +21,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { scroll-padding-top: 16px; }
+html { scroll-padding-block: 12px 96px; }
 body {
   margin: 0;
   background: radial-gradient(ellipse at top, #e5ceb1, var(--desk) 75%);
@@ -32,6 +32,10 @@ body {
 .planner {
   position: relative;
   isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 42px);
+  min-height: calc(100svh - 42px);
   width: min(100% - 22px, 590px);
   min-width: 0;
   margin: 21px auto;
@@ -156,7 +160,13 @@ section, #records { scroll-margin-top: 12px; }
 }
 .month-days button[aria-pressed="true"] { background: var(--pink); }
 .month-days button[aria-current="date"] { text-decoration: underline; text-underline-offset: 3px; }
-#calendarStatus { text-align: center; margin: 4px 0 14px; }
+#calendarStatus { text-align: center; margin: 0; }
+.calendar-info { display: grid; justify-items: center; gap: 1px; margin: 4px 0 9px; }
+.invite-footer { margin: 18px 7px 12px; border-top: 1px dashed #d8b395; text-align: center; }
+.invite-footer a, .queue-hint a { color: var(--accent); text-underline-offset: 3px; }
+.invite-footer a { display: inline-flex; min-height: 44px; align-items: center; padding: 4px 9px; font-size: 13px; }
+.queue-hint { color: var(--muted); }
+.queue-hint { font-size: 14px; }
 .section-head { justify-content: space-between; }
 #calendarControls, .paper-card { padding: 0 clamp(5px, 1.8vw, 12px); }
 .times-head { margin-bottom: 10px; }
@@ -189,7 +199,7 @@ button:disabled { opacity: .5; cursor: default; }
 .slots button { font-variant-numeric: tabular-nums; }
 .slots:not(:has(button)) { padding: 12px; border: 1px dashed var(--line); border-radius: 9px; color: var(--muted); }
 .booking-cta { width: 100%; margin-top: 12px; border-radius: 999px; font-size: 18px; }
-.refresh-calendar { display: block; margin: 5px auto 0; border: 0; background: transparent; color: var(--muted); font-size: 14px; }
+.refresh-calendar { border: 0; background: transparent; color: var(--muted); font-size: 13px; }
 #bookingForm, #queueBox { margin-top: 12px; border-top: 1px dashed var(--line); }
 fieldset { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
 legend { padding: 0; font-weight: 700; }
@@ -200,13 +210,28 @@ legend { padding: 0; font-weight: 700; }
   border-radius: 15px;
   background: var(--card);
 }
+.quiet-button { background: transparent; font-size: 13px; padding: 6px 10px; }
+.signed-out { color: var(--muted); }
+.record-list { margin-top: 10px; }
+#inboxBox > summary { font-size: clamp(18px, 4.8vw, 23px); }
+#inboxBox > summary::marker { color: #9c5744; }
+#inboxBox[open] > summary { margin-bottom: 10px; }
+.message-count {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 100px;
+  background: var(--pink);
+  color: var(--accent);
+  font-size: 13px;
+  vertical-align: middle;
+}
 small, [role="status"] { color: var(--muted); }
 [role="status"], .card { white-space: pre-wrap; overflow-wrap: anywhere; }
 [role="status"]:empty { margin: 0; }
 [role="status"].error { color: var(--error); }
 #accountEmail { overflow-wrap: anywhere; }
 .card { margin: 8px 0; padding: 12px; border: 1px solid #dfc2a8; border-radius: 10px; background: #f9ecdb; }
-.card button { margin: 8px 8px 0 0; }
+.card button { display: block; margin-top: 9px; }
 details { margin-top: 13px; padding-top: 10px; border-top: 1px dashed var(--line); }
 summary { cursor: pointer; font-weight: 650; }
 .bottom-nav {
@@ -216,18 +241,19 @@ summary { cursor: pointer; font-weight: 650; }
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
-  margin: 15px -4px 0;
-  padding: 6px 7px max(6px, env(safe-area-inset-bottom));
+  margin: auto -4px 0;
+  padding: 5px 6px max(5px, env(safe-area-inset-bottom));
   border: 1px solid #dfc2a8;
   border-radius: 14px;
-  background: var(--paper);
+  background: #fff6e8;
+  box-shadow: 0 -3px 12px #6f443013;
 }
 .bottom-nav a {
   display: grid;
   justify-items: center;
   align-content: center;
   gap: 3px;
-  min-height: 49px;
+  min-height: 57px;
   border-radius: 9px;
   color: var(--ink);
   font-size: 13px;
@@ -235,21 +261,105 @@ summary { cursor: pointer; font-weight: 650; }
   text-align: center;
   text-decoration: none;
 }
-.bottom-nav a[aria-current] { background: #f4d2cd; }
-.nav-symbol { position: relative; width: 17px; height: 17px; border: 2px solid; border-radius: 4px; }
-.calendar-symbol::after, .schedule-symbol::after {
+.bottom-nav a:hover { background: #f6e4d7; }
+.bottom-nav a[aria-current] { background: #f4d4d1; color: #69392c; }
+.nav-icon { position: relative; display: block; width: 29px; height: 25px; }
+.nav-icon i { position: absolute; color: #7a4936; }
+.paw-calendar i {
+  inset: 5px 3px 1px;
+  border: 1.7px solid;
+  border-radius: 5px;
+  background: #fff3e3;
+  box-shadow: inset 0 4px #e6b18f;
+}
+.paw-calendar i::before {
   content: "";
   position: absolute;
-  top: 3px;
-  left: 1px;
-  right: 1px;
-  border-top: 2px solid;
+  top: -4px;
+  left: 4px;
+  width: 2px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 8px 0 currentColor;
 }
-.schedule-symbol::after { box-shadow: 0 4px currentColor; }
-.account-symbol { border: 0; }
-.account-symbol::before, .account-symbol::after { content: ""; position: absolute; left: 50%; translate: -50%; border: 2px solid; }
-.account-symbol::before { width: 7px; height: 7px; top: -1px; border-radius: 50%; }
-.account-symbol::after { width: 15px; height: 7px; bottom: -1px; border-radius: 8px 8px 4px 4px; }
+.paw-calendar i::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  bottom: 2px;
+  width: 7px;
+  height: 5px;
+  border-radius: 65% 65% 60% 60%;
+  background: #bd766b;
+  box-shadow: -4px -3px 0 -1px #bd766b, 0 -5px 0 -1px #bd766b, 4px -3px 0 -1px #bd766b;
+}
+.cat-notes i {
+  inset: 4px 5px 1px;
+  rotate: -8deg;
+  border: 1.7px solid;
+  border-radius: 4px;
+  background: #fff3e3;
+  box-shadow: inset 3px 0 #dd9e7b;
+}
+.cat-notes i::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 4px;
+  width: 10px;
+  height: 7px;
+  background: currentColor;
+  clip-path: polygon(0 100%, 0 0, 40% 42%, 60% 42%, 100% 0, 100% 100%);
+}
+.cat-notes i::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 9px;
+  height: 1.6px;
+  border-radius: 2px;
+  background: currentColor;
+  box-shadow: 0 4px currentColor, 0 8px #c68176;
+}
+.cat-face i {
+  inset: 7px 2px 1px;
+  border: 1.7px solid;
+  border-radius: 48% 48% 44% 44%;
+  background:
+    radial-gradient(circle at 6px 7px, #7a4936 1.25px, transparent 1.5px),
+    radial-gradient(circle at 15px 7px, #7a4936 1.25px, transparent 1.5px),
+    radial-gradient(ellipse at 3px 10px, #db9186 1.7px, transparent 2.2px),
+    radial-gradient(ellipse at 18px 10px, #db9186 1.7px, transparent 2.2px),
+    radial-gradient(ellipse at 10.5px 9px, #96584d 1.3px, transparent 1.65px),
+    #f6d1ab;
+}
+.cat-face i::before, .cat-face i::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  width: 6px;
+  height: 6px;
+  rotate: 23deg;
+  border: 1.6px solid;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 2px 0;
+  background: #f6d1ab;
+}
+.cat-face i::before { left: 0; }
+.cat-face i::after { right: 0; rotate: 66deg; }
+.nav-dot {
+  position: absolute;
+  right: -3px;
+  top: -1px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid #fff6e8;
+  border-radius: 50%;
+  background: #a1423f;
+}
 @media (max-width: 350px) {
   .cat-calendar { padding-inline: 10%; }
   .month-controls h2 { font-size: 16px; }
