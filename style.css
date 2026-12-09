@@ -1,6 +1,6 @@
 @font-face {
   font-family: Gaegu;
-  src: url("./assets/gaegu-bold.woff2") format("woff2");
+  src: url("./gaegu-bold.woff2") format("woff2");
   font-weight: 700;
   font-display: swap;
 }
