@@ -18,13 +18,19 @@ const range = (day, start, end) => {
   const endDay = addDays(day, Math.floor(end / 1440));
   return day + ' ' + fmt(start) + ' – ' + (day === endDay ? '' : endDay + ' ') + fmt(end % 1440);
 };
-const dayLabel = day => new Date(minuteAt(day, 0)).toLocaleDateString('zh-CN', {
-  timeZone: zone, month: 'numeric', day: 'numeric', weekday: 'short'
-});
+const dayLabel = day => Number(day.slice(5, 7)) + '月' + Number(day.slice(8)) + '日';
+const firstDayOfMonth = day => day.slice(0, 7) + '-01';
+function nextMonthStart(day) {
+  const date = new Date(firstDayOfMonth(day) + 'T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  return date.toISOString().slice(0, 10);
+}
+const previousMonthStart = day => firstDayOfMonth(addDays(firstDayOfMonth(day), -1));
 const state = { session: null, calendar: null, center: null, selected: null, booking: null, receipt: null };
 let authBusy = false;
 let writing = false;
 let calendarVersion = 0;
+let calendarLoading = true;
 let centerVersion = 0;
 let receiptVersion = 0;
 let refreshing;
@@ -145,12 +151,16 @@ for (const id of ['day', 'openDay', 'endDay']) {
   $(id).max = addDays(today(), 365);
 }
 
-function prepareCalendar(payload, from) {
+function prepareCalendar(pages, month) {
   const available = new Set();
-  for (const w of payload.windows || []) {
-    for (let minute = w.s; minute < w.e; minute += 30) available.add(minuteAt(w.day, minute));
+  const queue = new Map();
+  for (const page of pages) {
+    for (const window of page.windows || []) {
+      for (let min = window.s; min < window.e; min += 30) available.add(minuteAt(window.day, min));
+    }
+    for (const item of page.queue || []) queue.set(item.id, item);
   }
-  return { ...payload, available, from };
+  return {state: pages[0].state, month, available, queue: [...queue.values()]};
 }
 function freeStarts(day, duration) {
   const free = state.calendar?.available;
@@ -166,30 +176,86 @@ function freeStarts(day, duration) {
   });
 }
 function openDate(day) {
-  if (writing) return;
+  if (writing || calendarLoading) return;
   $('day').value = day;
   state.selected = null;
   state.booking = null;
   status('bookingStatus', '');
-  if (state.calendar && day >= state.calendar.from && day < addDays(state.calendar.from, 15)) renderCalendar();
+  if (state.calendar?.month === firstDayOfMonth(day)) renderCalendar();
   else loadCalendar();
 }
+
 function chooseSlot(slot) {
-  if (writing) return;
+  if (writing || calendarLoading) return;
   state.selected = slot;
   state.booking = null;
   status('bookingStatus', '');
   renderCalendar();
-  if (state.session) $('nick').focus();
+  if (slot.queue && state.session) $('nick').focus();
 }
+
+function renderMonth() {
+  const day = $('day').value;
+  const month = firstDayOfMonth(day);
+  const next = nextMonthStart(day);
+  const offset = (new Date(month + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  const min = $('day').min, max = $('day').max;
+  const duration = Number($('duration').value);
+  const root = $('monthDays');
+  const focused = root.contains(document.activeElement) ? document.activeElement.dataset.date : null;
+  const fragment = document.createDocumentFragment();
+  const queueDays = new Set((state.calendar?.queue || []).map(item => item.day));
+
+  $('monthTitle').textContent = Number(month.slice(0, 4)) + '年' + Number(month.slice(5, 7)) + '月';
+  $('previousMonth').disabled = writing || calendarLoading || month <= firstDayOfMonth(min);
+  $('nextMonth').disabled = writing || calendarLoading || next > max;
+  root.setAttribute('aria-busy', String(calendarLoading));
+
+  for (let i = 0; i < offset; i++) {
+    const empty = document.createElement('span');
+    empty.setAttribute('aria-hidden', 'true');
+    fragment.append(empty);
+  }
+  for (let date = month; date < next; date = addDays(date, 1)) {
+    const selectedDate = date;
+    const b = button(String(Number(date.slice(8))), () => openDate(selectedDate));
+    b.dataset.date = date;
+    b.disabled = writing || calendarLoading || state.calendar?.state !== 'ready' || date < min || date > max;
+    b.setAttribute('aria-pressed', String(date === day));
+    if (date === today()) b.setAttribute('aria-current', 'date');
+    const available = !b.disabled && (freeStarts(date, duration).length > 0 || queueDays.has(date));
+    b.toggleAttribute('data-available', available);
+    b.setAttribute('aria-label', dayLabel(date) + (available ? '，有可约时段或插队名额' : ''));
+    fragment.append(b);
+  }
+  root.replaceChildren(fragment);
+  if (focused) root.querySelector('[data-date="' + focused + '"]:not(:disabled)')?.focus({preventScroll:true});
+}
+
+function showBookingForm() {
+  if (writing) return;
+  if (!state.selected) {
+    status('bookingStatus', '请先选择一个可约时段。', true);
+    $('slots').querySelector('button')?.focus();
+    return;
+  }
+  $('bookingForm').scrollIntoView({block:'nearest'});
+  if (state.session) $('nick').focus({preventScroll:true});
+  else $('signInToBook').querySelector('a')?.focus({preventScroll:true});
+}
+
 function renderCalendar() {
   const calendar = state.calendar;
   const controls = $('calendarControls');
   controls.hidden = calendar?.state !== 'ready';
-  if (controls.hidden) return;
+  if (controls.hidden) {
+    renderMonth();
+    return;
+  }
   const day = $('day').value;
   const duration = Number($('duration').value);
   const starts = freeStarts(day, duration);
+  $('slotHeading').textContent = dayLabel(day) + ' · 可约时间';
   $('slots').replaceChildren();
   for (const start of starts) {
     const slot = { day, s: start, e: start + duration };
@@ -198,15 +264,6 @@ function renderCalendar() {
     $('slots').append(b);
   }
   if (!starts.length) $('slots').textContent = '这一天没有符合所选时长的可预约时段。';
-
-  $('otherDays').replaceChildren();
-  for (let i = 0; i < 15; i++) {
-    const date = addDays(calendar.from, i);
-    if ($('day').max < date || !freeStarts(date, duration).length) continue;
-    const b = button(dayLabel(date), () => openDate(date));
-    b.setAttribute('aria-pressed', String(date === day));
-    $('otherDays').append(b);
-  }
 
   const queue = calendar.queue || [];
   $('queueBox').hidden = !state.session || !queue.length;
@@ -219,8 +276,11 @@ function renderCalendar() {
   renderBooking();
 }
 function renderBooking() {
+  renderMonth();
   const selection = state.selected;
   $('bookingForm').hidden = !selection;
+  $('startBooking').disabled = writing || calendarLoading;
+  $('startBooking').hidden = Boolean(selection?.queue);
   $('signInToBook').hidden = Boolean(state.session);
   $('bookingFields').hidden = !state.session;
   $('selectedTime').textContent = selection ? '已选择 ' + range(selection.day, selection.s, selection.e) : '';
@@ -230,42 +290,60 @@ function renderBooking() {
   $('day').disabled = writing;
   $('duration').disabled = writing;
 }
-async function loadCalendar({ preserveBookingStatus = false } = {}) {
+async function loadCalendar({preserveBookingStatus = false} = {}) {
   const version = ++calendarVersion;
+  calendarLoading = true;
   $('refresh').disabled = true;
   $('calendarControls').hidden = true;
+  renderMonth();
   status('calendarStatus', '正在读取开放时间…');
   try {
     if (share !== null && !isUUID(share)) throw Error('预约链接无效，请向对方索取新链接。');
     const day = $('day').value;
-    const from = day >= today() && day < addDays(today(), 15) ? today() : day;
-    const data = await rpc('booking_v9_calendar', { p_share: share, p_day: from }, false);
+    const month = firstDayOfMonth(day);
+    const start = month < $('day').min ? $('day').min : month;
+    const end = nextMonthStart(day);
+    const dates = [start];
+    for (let date = addDays(start, 15); date < end && date <= $('day').max; date = addDays(date, 15)) dates.push(date);
+    const first = await rpc('booking_v9_calendar', {p_share:share,p_day:start}, false);
     if (version !== calendarVersion) return;
-    state.calendar = prepareCalendar(data, from);
+    const remaining = first.state === 'ready'
+      ? await Promise.all(dates.slice(1).map(p_day => rpc('booking_v9_calendar',{p_share:share,p_day},false)))
+      : [];
+    if (version !== calendarVersion) return;
+    state.calendar = prepareCalendar([first,...remaining], month);
     const selection = state.selected;
     if (selection && (selection.queue
-      ? !data.queue?.some(item => item.id === selection.id)
+      ? !state.calendar.queue.some(item => item.id === selection.id)
       : !freeStarts(selection.day, selection.e - selection.s).includes(selection.s))) {
       state.selected = null;
       if (!state.booking && !preserveBookingStatus) status('bookingStatus', '所选时间已不可预约，请重新选择。', true);
     }
     const messages = {
-      ready: state.session ? '显示双方都有空的时段。' : '选择时间后，登录或注册即可预约。',
+      ready: state.session ? '粉点表示有可约时间或插队名额。' : '粉点表示可约，登录后可提交预约。',
       own: '这是你分享的日历。要预约别人，请打开对方发给你的链接。',
       no_host: '打开对方发给你的链接即可预约，也可以登录后开放自己的时间。'
     };
-    status('calendarStatus', messages[data.state] || '暂无开放时间。');
-    renderCalendar();
+    status('calendarStatus', messages[first.state] || '暂无开放时间。');
   } catch (error) {
     if (version !== calendarVersion) return;
     state.calendar = null;
     status('calendarStatus', friendly(error), true);
-    renderBooking();
   } finally {
-    if (version === calendarVersion) $('refresh').disabled = false;
+    if (version === calendarVersion) {
+      calendarLoading = false;
+      $('refresh').disabled = false;
+      renderCalendar();
+    }
   }
 }
 $('day').addEventListener('change', () => { if ($('day').checkValidity()) openDate($('day').value); });
+$('previousMonth').addEventListener('click', () => {
+  const month = previousMonthStart($('day').value);
+  openDate(month < $('day').min ? $('day').min : month);
+});
+$('nextMonth').addEventListener('click', () => openDate(nextMonthStart($('day').value)));
+$('startBooking').addEventListener('click', showBookingForm);
 $('duration').addEventListener('change', () => {
   state.selected = null;
   state.booking = null;
@@ -274,6 +352,16 @@ $('duration').addEventListener('change', () => {
 });
 $('refresh').addEventListener('click', loadCalendar);
 
+const navLinks = document.querySelectorAll('.bottom-nav a');
+let activeLink = navLinks[0];
+for (const link of navLinks) {
+  link.addEventListener('click', () => {
+    activeLink.removeAttribute('aria-current');
+    activeLink = link;
+    activeLink.setAttribute('aria-current', 'location');
+  });
+}
+
 function renderAuth() {
   const loggedIn = Boolean(state.session);
   $('authForm').hidden = loggedIn;
@@ -281,7 +369,7 @@ function renderAuth() {
   $('availability').hidden = !loggedIn;
   $('logout').hidden = !loggedIn;
   $('accountEmail').textContent = state.session?.user?.email ?? '';
-  $('accountLink').textContent = loggedIn ? '我的日程' : '登录 / 注册';
+  $('scheduleLink').href = loggedIn ? '#records' : '#account';
   if (!loggedIn) {
     centerVersion++;
     for (const id of ['records','history','competitions','inbox','windows']) $(id).replaceChildren();

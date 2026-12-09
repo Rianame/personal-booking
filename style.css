@@ -1,0 +1,256 @@
+@font-face {
+  font-family: Gaegu;
+  src: url("./assets/gaegu-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --desk: #d5bb9a;
+  --paper: #fff4e4;
+  --card: #fff9ef;
+  --ink: #553326;
+  --muted: #795749;
+  --line: #bd967a;
+  --pink: #f1c6c9;
+  --rose: #aa615e;
+  --accent: #743e2d;
+  --error: #922e25;
+  font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: 16px; }
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at top, #e5ceb1, var(--desk) 75%);
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.55;
+}
+.planner {
+  position: relative;
+  isolation: isolate;
+  width: min(100% - 22px, 590px);
+  min-width: 0;
+  margin: 21px auto;
+  padding: 10px clamp(11px, 4vw, 34px) 8px;
+  background: var(--paper);
+  border: 1px solid #dfbd9e;
+  border-radius: 23px;
+  box-shadow: 0 8px 32px #72472726;
+}
+.planner::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  z-index: -1;
+  border: 1px dashed #c6a784;
+  border-radius: 18px;
+  pointer-events: none;
+}
+.masthead {
+  position: relative;
+  margin: 0 5px;
+  padding: 26px 10px 4px;
+}
+.masthead::after {
+  content: "";
+  position: absolute;
+  width: 64px;
+  height: 19px;
+  right: 1px;
+  top: 9px;
+  transform: rotate(20deg);
+  background: repeating-linear-gradient(106deg, #ecc2bd, #ecc2bd 2px, #f2ceca 3px, #f2ceca 5px);
+  clip-path: polygon(0 0, 100% 0, 96% 30%, 100% 63%, 96% 100%, 0 100%, 4% 70%, 0 38%);
+}
+.binding {
+  position: absolute;
+  top: -22px;
+  left: 24px;
+  display: flex;
+  gap: 33px;
+}
+.binding i {
+  width: 15px;
+  height: 29px;
+  border: 3px solid #917357;
+  border-bottom-color: #91735780;
+  border-radius: 50%;
+  transform: rotate(20deg);
+}
+h1, h2, h3 { margin: 0; }
+h1 {
+  display: inline-block;
+  margin: 0;
+  color: var(--accent);
+  font-family: Gaegu, "Comic Sans MS", cursive;
+  font-size: clamp(47px, 11vw, 78px);
+  font-weight: 700;
+  letter-spacing: -.075em;
+  line-height: .67;
+  transform: rotate(-4deg);
+}
+h1::after {
+  content: "";
+  display: block;
+  width: 80%;
+  height: 7px;
+  margin-top: 10px;
+  border-radius: 70% 40% 55% 15%;
+  background: var(--pink);
+}
+h2 { font-size: clamp(18px, 4.8vw, 23px); line-height: 1.2; }
+h3 { margin: 16px 0 8px; font-size: 17px; }
+p { margin: 10px 0; }
+section, #records { scroll-margin-top: 12px; }
+.cat-calendar {
+  position: relative;
+  margin-top: -8px;
+  padding: clamp(113px, 31vw, 155px) 13% clamp(78px, 20vw, 108px);
+}
+.cat-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.calendar-content { position: relative; }
+.month-controls, .section-head, .actions, .slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.month-controls { flex-wrap: nowrap; justify-content: space-between; margin-inline: 10px; }
+.month-controls h2 { text-align: center; white-space: nowrap; }
+.weekdays, .month-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; }
+.weekdays { margin: 3px 0 2px; border-bottom: 1px solid #b88465; color: var(--muted); font-size: 13px; }
+.weekdays span { padding: 4px 0; }
+.month-days { grid-auto-rows: clamp(36px, 9.5vw, 47px); }
+.month-days button, .month-controls button {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.month-controls button { width: 34px; height: 37px; font-size: 27px; line-height: 1; }
+.month-days button { margin: 1px; border-radius: 9px; font-weight: 680; }
+.month-days button:disabled, .month-controls button:disabled { opacity: .43; }
+.month-days button[data-available]::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  left: calc(50% - 2px);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--rose);
+}
+.month-days button[aria-pressed="true"] { background: var(--pink); }
+.month-days button[aria-current="date"] { text-decoration: underline; text-underline-offset: 3px; }
+#calendarStatus { text-align: center; margin: 4px 0 14px; }
+.section-head { justify-content: space-between; }
+#calendarControls, .paper-card { padding: 0 clamp(5px, 1.8vw, 12px); }
+.times-head { margin-bottom: 10px; }
+.duration-field { display: flex; align-items: center; gap: 6px; }
+.duration-field label { margin: 0; font-size: 13px; }
+.duration-field select { width: auto; max-width: 125px; min-height: 37px; padding: 4px 8px; font-size: 14px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 11px; }
+label { display: block; margin: 10px 0 5px; font-weight: 640; }
+input, select, textarea, button, .button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+}
+input, select, textarea { width: 100%; }
+input[readonly] { font-size: 14px; }
+textarea { resize: vertical; }
+button, .button { font-weight: 650; cursor: pointer; }
+.button { display: inline-flex; align-items: center; text-decoration: none; }
+button:not(:disabled):hover, .button:hover { background: #f4e2d4; }
+button.primary, .button.primary { border-color: var(--accent); background: var(--accent); color: #fff4e4; }
+button.primary:not(:disabled):hover { background: #5a2c20; }
+button[aria-pressed="true"], button[data-available][aria-pressed="true"] { border-color: var(--rose); background: var(--pink); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid #8c5039; outline-offset: 2px; }
+.slots:has(button) { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+.slots button { font-variant-numeric: tabular-nums; }
+.slots:not(:has(button)) { padding: 12px; border: 1px dashed var(--line); border-radius: 9px; color: var(--muted); }
+.booking-cta { width: 100%; margin-top: 12px; border-radius: 999px; font-size: 18px; }
+.refresh-calendar { display: block; margin: 5px auto 0; border: 0; background: transparent; color: var(--muted); font-size: 14px; }
+#bookingForm, #queueBox { margin-top: 12px; border-top: 1px dashed var(--line); }
+fieldset { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+legend { padding: 0; font-weight: 700; }
+.paper-card {
+  margin: 16px 4px;
+  padding: clamp(14px, 4vw, 22px);
+  border: 1px solid #dfc2a8;
+  border-radius: 15px;
+  background: var(--card);
+}
+small, [role="status"] { color: var(--muted); }
+[role="status"], .card { white-space: pre-wrap; overflow-wrap: anywhere; }
+[role="status"]:empty { margin: 0; }
+[role="status"].error { color: var(--error); }
+#accountEmail { overflow-wrap: anywhere; }
+.card { margin: 8px 0; padding: 12px; border: 1px solid #dfc2a8; border-radius: 10px; background: #f9ecdb; }
+.card button { margin: 8px 8px 0 0; }
+details { margin-top: 13px; padding-top: 10px; border-top: 1px dashed var(--line); }
+summary { cursor: pointer; font-weight: 650; }
+.bottom-nav {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 15px -4px 0;
+  padding: 6px 7px max(6px, env(safe-area-inset-bottom));
+  border: 1px solid #dfc2a8;
+  border-radius: 14px;
+  background: var(--paper);
+}
+.bottom-nav a {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  min-height: 49px;
+  border-radius: 9px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: center;
+  text-decoration: none;
+}
+.bottom-nav a[aria-current] { background: #f4d2cd; }
+.nav-symbol { position: relative; width: 17px; height: 17px; border: 2px solid; border-radius: 4px; }
+.calendar-symbol::after, .schedule-symbol::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 1px;
+  right: 1px;
+  border-top: 2px solid;
+}
+.schedule-symbol::after { box-shadow: 0 4px currentColor; }
+.account-symbol { border: 0; }
+.account-symbol::before, .account-symbol::after { content: ""; position: absolute; left: 50%; translate: -50%; border: 2px solid; }
+.account-symbol::before { width: 7px; height: 7px; top: -1px; border-radius: 50%; }
+.account-symbol::after { width: 15px; height: 7px; bottom: -1px; border-radius: 8px 8px 4px 4px; }
+@media (max-width: 350px) {
+  .cat-calendar { padding-inline: 10%; }
+  .month-controls h2 { font-size: 16px; }
+}

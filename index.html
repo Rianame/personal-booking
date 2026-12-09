@@ -2,110 +2,135 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>见面预约</title>
-<style>
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{margin:0;background:#f4f5f0;color:#203c34;font:16px/1.55 system-ui,sans-serif}
-main{max-width:700px;margin:auto;padding:24px 16px 48px}
-h1{font-size:32px;margin:0 0 12px}h2{font-size:22px;margin:0 0 14px}h3{font-size:17px;margin:18px 0 8px}
-section{background:#fff;border:1px solid #dce5df;border-radius:18px;padding:20px;margin:16px 0;scroll-margin-top:12px}
-label{display:block;margin:10px 0 4px;font-weight:600}
-input,textarea,select,button,.button{font:inherit;border:1px solid #abbdb3;border-radius:9px;padding:9px 12px;color:inherit;background:#fff}
-input,textarea,select{width:100%}button,.button{cursor:pointer;text-decoration:none}
-button.primary,.button.primary,button[aria-pressed="true"]{background:#285e50;color:#fff;border-color:#285e50}
-:focus-visible{outline:3px solid #8a540d;outline-offset:3px}
-button:disabled{opacity:.45;cursor:default}
-.actions,.slots{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.card{border:1px solid #dce5df;border-radius:10px;padding:12px;margin:8px 0;overflow-wrap:anywhere;white-space:pre-wrap}
-.card button{margin:8px 8px 0 0}small,.muted{color:#486056}.error{color:#98382c}
-[role="status"]{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}
-[role="status"]:empty{margin:0}details{margin:16px 0}summary{cursor:pointer;font-weight:600}
-</style>
-<script defer src="app.js?v=9.1"></script>
+<meta name="theme-color" content="#d2b693">
+<title>nice to meet you</title>
+<link rel="stylesheet" href="./style.css">
+<script defer src="./app.js?v=9.2"></script>
 </head>
 <body>
-<main>
-<header>
-  <h1>见面预约</h1>
-  <nav class="actions" aria-label="快捷入口">
-    <a class="button primary" id="startBooking" href="#visit">我想预约</a>
-    <a class="button" id="accountLink" href="#account">登录 / 注册</a>
-    <button id="logout" type="button" hidden>退出登录</button>
-  </nav>
-  <p id="pageStatus" role="status"></p>
-</header>
-<section id="receipt" hidden>
-  <h2>预约凭证</h2>
-  <p id="receiptStatus" role="status"></p>
-  <label for="receiptLink">专属查询链接</label><input id="receiptLink" readonly>
-  <p class="actions"><button id="copyReceipt">复制查询链接</button><button id="checkReceipt">刷新预约状态</button></p>
-</section>
-<section id="visit">
-  <h2>预约对方时间</h2>
-  <p id="calendarStatus" role="status">正在读取开放时间…</p>
-  <div id="calendarControls" hidden>
-    <div class="fields">
-      <div><label for="day">预约日期（北京时间）</label><input id="day" type="date" required></div>
-      <div><label for="duration">时长</label><select id="duration"></select></div>
-    </div>
-    <p id="otherDays" class="actions" aria-label="近期可约日期"></p>
-    <div id="slots" class="slots" aria-label="当日可预约时间"></div>
-    <p id="selectedTime" role="status"></p>
-    <form id="bookingForm" hidden>
-      <div id="signInToBook" hidden><p>请先登录或注册，当前链接和所选时间会保留。</p>
-        <a class="button" href="#account">登录或注册后继续</a>
+<main class="planner">
+  <header class="masthead">
+    <div class="binding" aria-hidden="true"><i></i><i></i><i></i></div>
+    <h1 lang="en">nice to<br> meet you</h1>
+    <p id="pageStatus" role="status"></p>
+  </header>
+
+  <section id="receipt" class="paper-card" hidden>
+    <h2>预约凭证</h2>
+    <p id="receiptStatus" role="status"></p>
+    <label for="receiptLink">专属查询链接</label>
+    <input id="receiptLink" readonly>
+    <p class="actions">
+      <button id="copyReceipt" type="button">复制查询链接</button>
+      <button id="checkReceipt" type="button">刷新预约状态</button>
+    </p>
+  </section>
+
+  <section id="visit">
+    <div class="cat-calendar">
+      <img src="./assets/cat-calendar.webp" alt="" class="cat-art" aria-hidden="true" width="1402" height="1122">
+      <div class="calendar-content">
+        <div class="month-controls">
+          <button id="previousMonth" type="button" aria-label="上个月">‹</button>
+          <h2 id="monthTitle" aria-live="polite">预约月历</h2>
+          <button id="nextMonth" type="button" aria-label="下个月">›</button>
+        </div>
+        <div class="weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+        <div id="monthDays" class="month-days" role="group" aria-label="选择预约日期"></div>
       </div>
-      <fieldset id="bookingFields" hidden style="border:0;padding:0;margin:0">
-        <legend id="bookingLegend">填写预约信息</legend>
-        <label for="nick">昵称</label><input id="nick" maxlength="40" required autocomplete="nickname">
-        <label for="place">地点</label><input id="place" maxlength="200" required>
-        <label for="reason">事由</label><textarea id="reason" maxlength="300" required rows="3"></textarea>
-        <p><button id="submit" class="primary" type="submit">确认预约</button></p>
-      </fieldset>
-    </form>
-    <p id="bookingStatus" role="status"></p>
-    <div id="queueBox" hidden><h3>可申请插队的时间</h3><div id="queueSlots"></div></div>
-  </div>
-  <p class="actions"><button id="refresh" type="button">刷新可约时间</button></p>
-</section>
-<section id="account">
-  <h2>个人账户</h2>
-  <form id="authForm">
-    <label for="email">邮箱</label><input id="email" type="email" autocomplete="username" required>
-    <label for="password">密码</label><input id="password" type="password" autocomplete="current-password" required>
-    <p class="actions"><button class="primary" type="submit">登录</button><button id="signup" type="button">注册账户</button></p>
-  </form>
-  <p id="accountStatus" role="status"></p>
-  <div id="center" hidden>
-    <p>我的账号 <span id="accountEmail"></span></p>
-    <div class="actions"><button id="refreshCenter">刷新个人日程</button><button id="claim">绑定旧预约凭证</button></div>
-    <h3>我的日程</h3><div id="records"></div>
-    <details id="pastBox"><summary>历史日程与插队记录</summary><div id="history"></div></details>
-    <div id="competitionsBox" hidden><h3>待我审批的插队申请</h3><div id="competitions"></div></div>
-    <details id="inboxBox"><summary id="inboxTitle">消息</summary><p><button id="readMessages">消息标为已读</button></p><div id="inbox"></div></details>
-  </div>
-</section>
-<section id="availability" hidden>
-  <h2>开放我的时间</h2>
-  <p id="shareHint">生成链接后，可以发给想约见你的人。</p>
-  <div id="shareBox" hidden><label for="shareLink">我的预约链接</label><input id="shareLink" readonly></div>
-  <p><button id="share" type="button">生成预约链接</button></p>
-  <form id="openForm">
-    <div class="fields">
-      <div><label for="openDay">开始日期</label><input id="openDay" type="date" required></div>
-      <div><label for="openStart">开始时间</label><select id="openStart"></select></div>
-      <div><label for="endDay">结束日期</label><input id="endDay" type="date" required></div>
-      <div><label for="openEnd">结束时间</label><select id="openEnd"></select></div>
     </div>
-    <p><button id="open" type="submit" class="primary">保存开放时段</button></p>
-  </form>
-  <p id="availabilityStatus" role="status"></p>
-  <h3>已开放的时段</h3><div id="windows"></div>
-</section>
+    <p id="calendarStatus" role="status">正在读取开放时间…</p>
+    <div id="calendarControls" hidden>
+      <input id="day" type="date" hidden>
+      <div class="section-head times-head">
+        <h2 id="slotHeading">可约时间</h2>
+        <div class="duration-field"><label for="duration">时长</label><select id="duration"></select></div>
+      </div>
+      <div id="slots" class="slots" aria-labelledby="slotHeading"></div>
+      <button id="startBooking" class="primary booking-cta" type="button">我想预约</button>
+      <p id="selectedTime" role="status"></p>
+
+      <form id="bookingForm" hidden>
+        <div id="signInToBook" hidden>
+          <p>请先登录或注册，当前链接和所选时间会保留。</p>
+          <a class="button" href="#account">登录或注册后继续</a>
+        </div>
+        <fieldset id="bookingFields" hidden>
+          <legend id="bookingLegend">填写预约信息</legend>
+          <label for="nick">昵称</label><input id="nick" maxlength="40" required autocomplete="nickname">
+          <label for="place">地点</label><input id="place" maxlength="200" required>
+          <label for="reason">事由</label><textarea id="reason" maxlength="300" required rows="3"></textarea>
+          <p><button id="submit" class="primary" type="submit">确认预约</button></p>
+        </fieldset>
+      </form>
+      <p id="bookingStatus" role="status"></p>
+      <div id="queueBox" hidden>
+        <h3>可申请插队的时间</h3>
+        <div id="queueSlots"></div>
+      </div>
+    </div>
+    <button id="refresh" class="refresh-calendar" type="button">刷新可约时间</button>
+  </section>
+
+  <section id="account" class="paper-card">
+    <div class="section-head">
+      <h2>个人账户</h2>
+      <button id="logout" type="button" hidden>退出登录</button>
+    </div>
+    <form id="authForm">
+      <label for="email">邮箱</label><input id="email" type="email" autocomplete="username" required>
+      <label for="password">密码</label>
+      <input id="password" type="password" autocomplete="current-password" aria-describedby="passwordHelp" required>
+      <small id="passwordHelp">注册时请使用至少 8 位的密码。</small>
+      <p class="actions">
+        <button class="primary" type="submit">登录</button>
+        <button id="signup" type="button">注册账户</button>
+      </p>
+    </form>
+    <p id="accountStatus" role="status"></p>
+    <div id="center" hidden>
+      <p>我的账号 <span id="accountEmail"></span></p>
+      <div class="actions">
+        <button id="refreshCenter" type="button">刷新个人日程</button>
+        <button id="claim" type="button">绑定旧预约凭证</button>
+      </div>
+      <h3>我的日程</h3>
+      <div id="records"></div>
+      <details id="pastBox"><summary>历史日程与插队记录</summary><div id="history"></div></details>
+      <div id="competitionsBox" hidden><h3>待我审批的插队申请</h3><div id="competitions"></div></div>
+      <details id="inboxBox">
+        <summary id="inboxTitle">消息</summary>
+        <p><button id="readMessages" type="button">消息标为已读</button></p>
+        <div id="inbox"></div>
+      </details>
+    </div>
+  </section>
+
+  <section id="availability" class="paper-card" hidden>
+    <h2>开放我的时间</h2>
+    <p id="shareHint">生成链接后，可以发给想约见你的人。</p>
+    <div id="shareBox" hidden><label for="shareLink">我的预约链接</label><input id="shareLink" readonly></div>
+    <p><button id="share" type="button">生成预约链接</button></p>
+    <form id="openForm">
+      <div class="fields">
+        <div><label for="openDay">开始日期</label><input id="openDay" type="date" required></div>
+        <div><label for="openStart">开始时间</label><select id="openStart"></select></div>
+        <div><label for="endDay">结束日期</label><input id="endDay" type="date" required></div>
+        <div><label for="openEnd">结束时间</label><select id="openEnd"></select></div>
+      </div>
+      <p><button id="open" class="primary" type="submit">保存开放时段</button></p>
+    </form>
+    <p id="availabilityStatus" role="status"></p>
+    <h3>已开放的时段</h3>
+    <div id="windows"></div>
+  </section>
+  <nav class="bottom-nav" aria-label="网站导航">
+    <a href="#visit" aria-current="location"><span class="nav-symbol calendar-symbol" aria-hidden="true"></span>预约</a>
+    <a id="scheduleLink" href="#account"><span class="nav-symbol schedule-symbol" aria-hidden="true"></span>我的日程</a>
+    <a id="accountLink" href="#account"><span class="nav-symbol account-symbol" aria-hidden="true"></span>我的</a>
+  </nav>
 </main>
 </body>
 </html>
