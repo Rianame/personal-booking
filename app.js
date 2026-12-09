@@ -1,81 +1,619 @@
-// V7: direct HTTPS REST/Auth; no external JavaScript dependency.
-function secureUUID(){const a=new Uint8Array(16);if(!window.crypto||!crypto.getRandomValues)throw Error('当前浏览器不支持安全预约凭证，请使用系统浏览器。');crypto.getRandomValues(a);a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;const h=Array.from(a,x=>('0'+x.toString(16)).slice(-2)).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);}
-function createDirectClient(){
- const storageKey='booking-v8-session';let session=null,refreshing=null;
- try{session=JSON.parse(localStorage.getItem(storageKey)||'null');}catch(e){}
- function save(v){session=v;try{if(v)localStorage.setItem(storageKey,JSON.stringify(v));else localStorage.removeItem(storageKey);}catch(e){}}
- function normalize(v){return {...v,expires_at:Math.floor(Date.now()/1000)+(v.expires_in||3600)};}
- async function request(path,body,token,retry=false){
-  for(let attempt=0;attempt<(retry?3:1);attempt++){
-   let timer;try{const controller=new AbortController();timer=setTimeout(()=>controller.abort(),12000);const headers={'apikey':KEY,'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;
-   const response=await fetch(PROJECT_URL+path,{method:'POST',headers,body:JSON.stringify(body),signal:controller.signal,cache:'no-store'});const raw=await response.text();let value=null;try{value=raw?JSON.parse(raw):null;}catch(e){throw Error('服务器返回异常，请稍后重试。');}
-   if(response.ok)return {data:value,error:null};const error={message:(value&&(value.message||value.msg||value.error_description||value.error))||'HTTP '+response.status,status:response.status};if(!retry||![429,502,503,504].includes(response.status)||attempt===2)return {data:null,error};
-   }catch(e){if(!retry||attempt===2)return {data:null,error:{message:'网络连接失败：无法连接 Supabase 数据服务，请切换网络或使用系统浏览器后重试。'}};}finally{clearTimeout(timer);}await new Promise(r=>setTimeout(r,500*(attempt+1)));
-  }
- }
- async function ensure(){if(!session||session.expires_at>Date.now()/1000+60)return null;if(!refreshing){refreshing=(async()=>{const r=await request('/auth/v1/token?grant_type=refresh_token',{refresh_token:session.refresh_token},null);if(r.error){if([400,401,403].includes(r.error.status))save(null);return r.error;}save(normalize(r.data));return null;})().finally(()=>{refreshing=null;});}return refreshing;}
- return {rpc:async(name,args={})=>{const error=await ensure();if(error)return {data:null,error};return request('/rest/v1/rpc/'+name,args,session&&session.access_token,['schedule','lookup_booking','cancellation_history','booking_health'].includes(name));},auth:{signUp:async args=>request('/auth/v1/signup',args,null),getSession:async()=>{const error=await ensure();return {data:{session},error};},signInWithPassword:async args=>{const r=await request('/auth/v1/token?grant_type=password',args,null);if(!r.error)save(normalize(r.data));return r;},signOut:async()=>{if(session){const r=await request('/auth/v1/logout?scope=local',{},session.access_token);if(r.error)return r;}save(null);return {error:null};}}};
-}
-// Replace these two values with your Supabase project URL and publishable/anon key.
+// The publishable key is intended for browser use. Never put a service-role key here.
 const PROJECT_URL = 'https://pjjbarlccyijwadrizow.supabase.co';
 const KEY = 'sb_publishable_f5FL28KU3DsN6IavnfEmwg_upmZgo9j';
+const SESSION_KEY = 'booking-v8-session';
+const CHOICE_KEY = 'booking-v9-choice';
 const $ = id => document.getElementById(id);
-function chinese(e){const m=String(e?.message||e||'');if(/[\u3400-\u9fff]/.test(m))return m;if(/lookup_token|schema cache|does not exist|PGRST202/i.test(m))return '数据库版本不完整，请运行 V8 完整升级 SQL 后刷新。';if(/invalid login/i.test(m))return '邮箱或密码不正确。';if(/fetch|network|timeout/i.test(m))return '网络连接失败，请稍后重试。';if(/permission|denied|jwt/i.test(m))return '权限不足，请重新登录。';if(/duplicate|unique/i.test(m))return '记录冲突，请刷新后重试。';return '操作失败，请刷新后重试；若持续失败，请联系管理员。';}
-const msg = t => $('msg').textContent=t;
-let visitorSession=false; let db, data={windows:[],bookings:[],owner:false}, selected=null, busy=false, revision=0, overviewRevision=0, upcoming=[];
-const fmt=n=>`${String(Math.floor(n/60)).padStart(2,'0')}:${String(n%60).padStart(2,'0')}`;
-const addDay=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
-const rangeLabel=(day,s,e)=>day+' '+fmt(s)+' – '+addDay(day,Math.floor(e/1440))+' '+fmt(e%1440);
-const durationLabel=n=>n%60===0?(n/60)+'小时':Math.floor(n/60)+'小时'+n%60+'分钟';
-for(const id of ['duration','quickduration']){const el=$(id);el.replaceChildren();for(let n=30;n<=4320;n+=30)el.add(new Option(n<60?n+'分钟':durationLabel(n),n));el.value=60;}
-const today=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
-$('day').value=$('day').min=today();
-for(let n=0;n<=1440;n+=30){if(n<1440)$('start').add(new Option(fmt(n),n));if(n>0)$('end').add(new Option(fmt(n),n));} $('start').value=540;$('end').value=720;
-function button(t,fn){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=fn;return b;}
-function line(parent,t,action,fn){const r=document.createElement('div');r.className='line';const d=document.createElement('div');d.textContent=t;r.append(d,button(action,fn));parent.append(r);}
-function render(){ $('overview').hidden=data.owner; $('adminOverview').hidden=!data.owner; if(!data.owner){$('adminDays').replaceChildren();$('cancelDays').replaceChildren();$('health').textContent='';} $('admin').hidden=!data.owner;$('guest').hidden=data.owner;$('slots').replaceChildren();$('windows').replaceChildren();$('bookings').replaceChildren();const dur=+$('duration').value;const now=new Date(Date.now()+8*3600000);let count=0;
-for(const s of available(data,$('day').value,dur)){count++;const b=button(rangeLabel($('day').value,s,s+dur),()=>{selected=s;render()});if(selected===s)b.className='chosen';$('slots').append(b);}
-if(!count)$('slots').textContent='当天暂无可预约时间';$('submit').disabled=selected===null||busy||!visitorSession;
-if(data.owner){for(const w of data.windows)line($('windows'),`${fmt(w.s)} – ${fmt(w.e)}`,'关闭',()=>{if(confirm('关闭此时段？'))change('close',{p_id:w.id})});for(const b of data.bookings)line($('bookings'),`${rangeLabel(b.day,b.original_s,b.original_e)}｜${b.nick}：${b.reason}`,'取消',()=>cancelBooking(b.day,b));if(!data.bookings.length)$('bookings').textContent='暂无预约';}}
-async function load(refreshOverview=true){++overviewRevision;const r=++revision;selected=null;data={windows:[],bookings:[],owner:false};render();const {data:d,error}=await db.rpc('schedule',{p_day:$('day').value});if(r!==revision)return;if(error){msg(chinese(error));$('upcoming').textContent='数据库连接失败，请点击重新连接。';return;}msg('');data=d; if(!data.owner){const base=$('day').value;const extra=await Promise.all([1,2,3].map(async i=>{const day=addDay(base,i);const {data,error}=await db.rpc('schedule',{p_day:day});return {day,data:error?null:data};}));if(r!==revision)return;for(const x of extra){upcoming=upcoming.filter(y=>y.day!==x.day);if(x.data)upcoming.push(x);}upcoming.sort((a,b)=>a.day.localeCompare(b.day));}render();if(refreshOverview)loadOverview();refreshCenter();}
-async function change(action,args){if(busy)return;busy=true;render();try{const token=action==='book'?secureUUID():null; const day=$('day').value; if(token){showReceipt(token,'正在提交预约，请保存此链接；若网络中断，可用它确认是否成功。');} const {error}=await (token?db.rpc('v8_book',{p_day:day,...args,p_place:$('place').value,p_token:token}):db.rpc('change_schedule',{p_action:action,p_day:day,...args}));if(error){if(token)$('receiptStatus').textContent='提交未确认：'+chinese(error)+'。请刷新查询状态确认。';throw error;} if(token)await lookupReceipt(token);msg(action==='book'?'预约成功！':'操作成功');if(action==='book'){$('nick').value='';$('reason').value='';$('place').value='';}await load();}catch(e){msg(chinese(e));await load();}finally{busy=false;render();}}
-$('day').onchange=()=>load();$('duration').onchange=()=>{selected=null;$('quickduration').value=$('duration').value;render();renderOverview()};$('quickduration').onchange=()=>{$('duration').value=$('quickduration').value;selected=null;render();renderOverview()};$('refresh').onclick=()=>load();$('open').onclick=()=>change('open',{p_s:+$('start').value,p_e:+$('end').value});$('book').onsubmit=e=>{e.preventDefault();if(selected!==null)change('book',{p_s:selected,p_e:selected+(+$('duration').value),p_nick:$('nick').value,p_reason:$('reason').value})};
-$('login').onsubmit=async e=>{e.preventDefault();const {error}=await db.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error){msg(chinese(error));return;}$('password').value='';$('loginbox').hidden=true;$('logout').hidden=false;await load();await refreshCenter();};$('logout').onclick=async()=>{const {error}=await db.auth.signOut();if(error){msg(chinese(error));return;}$('loginbox').hidden=false;$('logout').hidden=true;await load();await refreshCenter();};
-function available(d,day,dur){const map=new Map(upcoming.map(x=>[x.day,x.data]));map.set(day,d);return Array.from({length:48},(_,i)=>i*30).filter(s=>{if(Date.parse(day+'T00:00:00+08:00')+s*60000<=Date.now())return false;for(let m=s;m<s+dur;m+=30){const x=map.get(addDay(day,Math.floor(m/1440))),v=m%1440;if(!x||!x.windows.some(w=>w.s<=v&&w.e>=v+30)||x.bookings.some(b=>b.s<v+30&&b.e>v))return false;}return true;});}
-function renderOverview(){const root=$('upcoming');root.replaceChildren();const dur=+$('duration').value;let count=0;for(const item of upcoming.filter(x=>x.day>=today()&&x.day<addDay(today(),15))){const slots=available(item.data,item.day,dur);if(!slots.length)continue;count++;const group=document.createElement('div');group.className='dategroup';const title=document.createElement('h3');title.textContent=new Date(item.day+'T00:00:00+08:00').toLocaleDateString('zh-CN',{timeZone:'Asia/Taipei',month:'long',day:'numeric',weekday:'long'});const grid=document.createElement('div');grid.className='slots';for(const s of slots)grid.append(button(rangeLabel(item.day,s,s+dur),async()=>{if(busy)return;$('day').value=item.day;await load(false);if($('day').value!==item.day||!available(data,item.day,dur).includes(s)||+$('duration').value!==dur){msg('该时间已变化，请重新选择');loadOverview();return;}selected=s;render();$('guest').scrollIntoView({behavior:'smooth'});$('nick').focus();}));group.append(title,grid);root.append(group);}if(!count)root.textContent='当前已读取的日程中暂无符合所选时长的时间。';}
-async function loadOverview(){const r=++overviewRevision;if(data.owner){upcoming=[];await loadAdmin(r);return;}$('upcoming').textContent='正在加载…';try{const dates=Array.from({length:18},(_,i)=>new Date(Date.now()+8*3600000+i*86400000).toISOString().slice(0,10));const results=[];for(let i=0;i<dates.length;i+=3){const batch=await Promise.all(dates.slice(i,i+3).map(async day=>{const {data,error}=await db.rpc('schedule',{p_day:day});return {day,data,error};}));if(r!==overviewRevision)return;results.push(...batch);}const failed=results.filter(x=>x.error).length;if(r!==overviewRevision||data.owner)return;upcoming=[...upcoming.filter(x=>!results.some(y=>y.day===x.day)),...results.filter(x=>!x.error)].sort((a,b)=>a.day.localeCompare(b.day));render();renderOverview();if(failed){const warning=document.createElement('p');warning.textContent=failed+'天日程未能读取，显示结果可能不完整，请重新连接。';$('upcoming').prepend(warning);}}catch(e){if(r===overviewRevision)$('upcoming').textContent='加载失败，请点击刷新日程重试。';}}
-function dateLabel(day){return new Date(day+'T00:00:00+08:00').toLocaleDateString('zh-CN',{timeZone:'Asia/Taipei',month:'long',day:'numeric',weekday:'long'});}
-function freeRanges(d,day){const slots=available(d,day,30);const ranges=[];for(const s of slots){const last=ranges[ranges.length-1];if(last&&last[1]===s)last[1]=s+30;else ranges.push([s,s+30]);}return ranges.map(([s,e])=>fmt(s)+'–'+fmt(e)).join('、')||'无';}
-async function cancelBooking(day,b){if(busy||!data.owner)return;const reason=prompt('请输入取消原因（最多300字，预约人可通过专属链接查看）：');if(reason===null)return;if(!reason.trim()||reason.trim().length>300){alert('请填写1至300字的原因');return;}if(!confirm('确认取消 '+b.nick+' 的预约？'))return;busy=true;try{const {error}=await db.rpc('cancel_with_reason',{p_day:day,p_id:b.id,p_reason:reason.trim()});if(error)throw error;alert('已取消，时间已释放。预约人可通过查询链接查看原因；账户内会收到通知（已绑定账户时）。');await load();}catch(e){alert(chinese(e));await load();}finally{busy=false;render();}}
-async function loadAdmin(r){
- const root=$('adminDays'), history=$('cancelDays');root.textContent='正在加载预约…';history.textContent='正在加载取消记录…';
- const dates=Array.from({length:15},(_,i)=>addDay(today(),i));const valid=()=>r===overviewRevision&&data.owner;
- async function fetchDay(name,day){try{const {data,error}=await db.rpc(name,{p_day:day});if(error)throw error;return {day,data};}catch(e){return {day,error:e};}}
- async function normal(){const rows=await Promise.all(dates.map(d=>fetchDay('schedule',d)));if(!valid())return;root.replaceChildren();const ids=new Set();for(const x of rows){const g=document.createElement('div');g.className='dategroup';const h=document.createElement('h3');h.textContent=dateLabel(x.day);g.append(h);if(x.error||!x.data?.owner){g.append(document.createTextNode('当天加载失败，请刷新。'));root.append(g);continue;}const d=x.data;const info=document.createElement('small');info.textContent='开放：'+(d.windows.map(w=>fmt(w.s)+'–'+fmt(w.e)).join('、')||'无')+'；剩余：'+freeRanges(d,x.day);g.append(info);for(const b of d.bookings){ids.add(b.id);const entry=document.createElement('div');entry.className='entry';const day=b.day||x.day, a=b.original_s??b.s,z=b.original_e??b.e;entry.textContent=rangeLabel(day,a,z)+'（'+durationLabel(z-a)+'）\n'+b.nick+'：'+b.reason;if(Date.parse(day+'T00:00:00+08:00')+a*60000>Date.now()){const btn=button('取消预约',()=>cancelBooking(day,b));btn.className='danger';entry.append(btn);}g.append(entry);}root.append(g);}const summary=document.createElement('p');summary.textContent='已加载 '+ids.size+' 条不同预约';root.prepend(summary);}
- async function cancelled(){const rows=await Promise.all(dates.map(d=>fetchDay('cancellation_history',d)));if(!valid())return;history.replaceChildren();let count=0,failed=0;for(const x of rows){if(x.error){failed++;continue;}for(const b of x.data||[]){count++;const entry=document.createElement('div');entry.className='entry cancelled';entry.textContent='已取消 '+rangeLabel(b.day||x.day,b.s,b.e)+'\n'+b.nick+'：'+b.reason+'\n取消原因：'+b.cancel_reason;history.append(entry);}}if(!count)history.textContent=failed?'取消记录暂无法完整读取。':'暂无取消记录';if(failed){const warning=document.createElement('p');warning.textContent=failed+' 天取消记录加载失败。请运行 V6 升级 SQL 或刷新重试；正常预约不受影响。';history.prepend(warning);}}
- async function health(){try{const {data,error}=await db.rpc('booking_health');if(!valid())return;if(error)throw error;$('health').textContent=data.ok?'数据库 V6 结构检查通过（不代表所有操作已实测）':'数据库缺少必要结构，请运行 V6 升级 SQL。';}catch(e){if(valid())$('health').textContent='数据库兼容性检查失败：'+chinese(e);}}
- await Promise.all([normal(),cancelled(),health()].map(p=>p.catch(()=>{})));
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUUID = value => typeof value === 'string' && uuidPattern.test(value);
+let share = new URL(location.href).searchParams.get('host');
+const halfHours = Array.from({ length: 48 }, (_, i) => i * 30);
+const dayMs = 86400000;
+const zone = 'Asia/Shanghai';
+const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * dayMs).toISOString().slice(0, 10);
+const minuteAt = (day, minute) => Date.parse(day + 'T00:00:00+08:00') + minute * 60000;
+const fmt = minute => String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
+const range = (day, start, end) => {
+  const endDay = addDays(day, Math.floor(end / 1440));
+  return day + ' ' + fmt(start) + ' – ' + (day === endDay ? '' : endDay + ' ') + fmt(end % 1440);
+};
+const dayLabel = day => new Date(minuteAt(day, 0)).toLocaleDateString('zh-CN', {
+  timeZone: zone, month: 'numeric', day: 'numeric', weekday: 'short'
+});
+const state = { session: null, calendar: null, center: null, selected: null, booking: null, receipt: null };
+let authBusy = false;
+let writing = false;
+let calendarVersion = 0;
+let centerVersion = 0;
+let receiptVersion = 0;
+let refreshing;
+let sessionVersion = 0;
+
+function status(id, value, error = false) {
+  $(id).textContent = value;
+  $(id).classList.toggle('error', error);
 }
-$('batchEndDay').value=today();for(let n=0;n<=1440;n+=30)$('batchEnd').add(new Option(fmt(n),n));$('batchEnd').value=1440;
-$('batchOpen').onclick=async()=>{if(busy||!data.owner)return;const start=$('day').value,end=$('batchEndDay').value,a=+$('start').value,b=+$('batchEnd').value;if(!end||!confirm('连续开放 '+start+' '+fmt(a)+' 至 '+end+' '+fmt(b)+'？'))return;busy=true;try{const {error}=await db.rpc('open_range',{p_start_day:start,p_start:a,p_end_day:end,p_end:b});if(error)throw error;msg('批量开放成功');await load();}catch(e){msg(chinese(e));}finally{busy=false;render();}};
-let receiptToken=null, receiptRevision=0;
-function showReceipt(token,message){receiptToken=token;$('receipt').hidden=false;const u=new URL(location.href);u.search='';u.hash='booking='+token;$('receiptLink').value=u.href;$('receiptStatus').textContent=message;$('receipt').scrollIntoView({behavior:'smooth'});}
-async function lookupReceipt(token){const r=++receiptRevision;showReceipt(token,'正在查询…');try{const {data:d,error}=await db.rpc('lookup_booking',{p_token:token});if(r!==receiptRevision)return;if(error)throw error;if(!d){$('receiptStatus').textContent='未找到预约。请核对链接，或稍后重试。';return;}const status=d.status==='cancelled'?'已取消':(Date.parse(d.day+'T00:00:00+08:00')+d.e*60000<=Date.now()?'预约时间已结束':'预约已确认');$('receiptStatus').textContent=status+'\n'+rangeLabel(d.day,d.s,d.e)+'（'+durationLabel(d.e-d.s)+'）'+'\n昵称：'+d.nick+'\n事由：'+d.reason+(d.status==='cancelled'?'\n取消原因：'+d.cancel_reason:'');}catch(e){if(r===receiptRevision)$('receiptStatus').textContent='查询失败，请重试：'+chinese(e);}}
-$('copyReceipt').onclick=async()=>{try{await navigator.clipboard.writeText($('receiptLink').value);alert('已复制，请妥善保存。');}catch(e){$('receiptLink').focus();$('receiptLink').select();alert('请长按或手动复制链接。');}};
-$('checkReceipt').onclick=()=>{if(receiptToken)lookupReceipt(receiptToken);};
-$('closeReceipt').onclick=()=>{++receiptRevision;receiptToken=null;$('receipt').hidden=true;$('receiptStatus').textContent='';$('receiptLink').value='';if(location.hash.startsWith('#booking='))history.replaceState(null,'',location.pathname+location.search);};
-async function initialize(){try{if(KEY==='YOUR_PUBLISHABLE_KEY')throw Error('请先在 app.js 填写 Supabase URL 和公开密钥');db=createDirectClient();const {data:{session},error:sessionError}=await db.auth.getSession();if(sessionError)throw sessionError;$('loginbox').hidden=!!session;$('logout').hidden=!session;await load();await refreshCenter();const token=new URLSearchParams(location.hash.slice(1)).get('booking');if(token&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token))await lookupReceipt(token);}catch(e){msg('初始化失败：'+chinese(e));$('upcoming').textContent='连接失败，请点击重新连接。';}}
-$('reconnect').onclick=()=>initialize();
-let centerRev=0;
-async function callV8(name,args={}){const r=await db.rpc(name,args);if(r.error)throw r.error;return r.data;}
-function entry(root,text,actions=[]){const d=document.createElement('div');d.className='entry';d.textContent=text;for(const [label,fn] of actions)d.append(button(label,fn));root.append(d);}
-async function mutate(name,args){if(busy)return;busy=true;try{await callV8(name,args);alert('操作成功');await load();await refreshCenter();}catch(e){alert(chinese(e));}finally{busy=false;render();}}
-function cancelMine(b){const reason=prompt('填写取消原因');if(reason&&confirm('确认取消？'))mutate('v8_cancel',{p_id:b.id,p_reason:reason});}
-const recordText=b=>rangeLabel(b.day,b.s,b.e)+'\n'+b.nick+'｜地点：'+(b.place||'旧记录未填写')+'\n事由：'+b.reason;
-async function refreshCenter(){const rev=++centerRev;const {data:{session},error}=await db.auth.getSession();if(rev!==centerRev)return;visitorSession=!!session; $('center').hidden=!session;$('queueBox').hidden=!session||data.owner;render();if(!session){$('records').replaceChildren();$('inbox').replaceChildren();$('queueSlots').replaceChildren();return;}try{const c=await callV8('v8_center');if(rev!==centerRev)return;$('centerStatus').textContent=(c.owner?'管理员':'访客')+' · '+(session.user?.email||'')+' · 未读 '+c.messages.filter(m=>!m.read_at).length;$('newBooking').hidden=c.owner;$('claim').hidden=c.owner;const root=$('records');root.replaceChildren();for(const b of c.bookings)entry(root,recordText(b)+'\n'+(Date.parse(b.day+'T00:00:00+08:00')+b.e*60000<=Date.now()?'已结束':'已确认'),Date.parse(b.day+'T00:00:00+08:00')+b.s*60000>Date.now()?[['取消预约',()=>cancelMine(b)]]:[]);for(const b of c.history)entry(root,recordText(b)+'\n'+(b.cancel_reason==='被人插队'?'预约失败':'已取消')+'：'+b.cancel_reason);for(const q of c.queue)entry(root,recordText(q)+'\n插队：'+({pending:'待审批',approved:'已获选（最终状态见预约记录）',failed:'失败',withdrawn:'已撤回'}[q.status]||q.status)+' '+q.detail,q.status==='pending'?[['撤回申请',()=>mutate('v8_withdraw',{p_id:q.id})]]:[]);for(const x of c.competitions){entry(root,'待审批 · 原预约人\n'+recordText(x.booking),[['选择原预约人',()=>decide(x.booking.id,0)]]);for(const q of x.candidates)entry(root,'插队候选人\n'+recordText(q),[['选择此人',()=>decide(x.booking.id,q.id)]]);}if(!root.children.length)root.textContent='暂无记录';$('inbox').replaceChildren();for(const m of c.messages)entry($('inbox'),(m.read_at?'':'【未读】')+m.body+'\n'+new Date(m.created_at).toLocaleString());if(!c.messages.length)$('inbox').textContent='暂无消息';if(!c.owner){const slots=await callV8('v8_slots');if(rev!==centerRev)return;$('queueSlots').replaceChildren();for(const b of slots)entry($('queueSlots'),rangeLabel(b.day,b.s,b.e)+' · '+b.count+'/3 人插队',[['申请插队',()=>queue(b)]]);if(!slots.length)$('queueSlots').textContent='暂无可插队时间';}}catch(e){if(rev===centerRev)$('centerStatus').textContent=chinese(e);}}
-function decide(id,winner){if(confirm('确认最终选择？其他候选人将收到失败回执，时段将锁定。'))mutate('v8_decide',{p_id:id,p_winner:winner});}
-function queue(b){const nick=prompt('昵称',$('nick').value);if(!nick)return;const place=prompt('地点');if(!place)return;const reason=prompt('事由');if(!reason)return;mutate('v8_queue',{p_id:b.id,p_nick:nick,p_place:place,p_reason:reason});}
-$('signup').onclick=async()=>{const email=$('email').value,password=$('password').value;if(!$('email').checkValidity()||!email||password.length<8){alert('请输入有效邮箱和至少8位密码');return;}const r=await db.auth.signUp({email,password});if(r.error){alert(chinese(r.error));return;}alert('注册请求已提交，请查收确认邮件，确认后登录。');};
-$('newBooking').onclick=()=>$('overview').scrollIntoView();$('readMessages').onclick=()=>mutate('v8_read',{});$('claim').onclick=()=>{const raw=prompt('粘贴旧预约专属链接或凭证');if(!raw)return;const token=raw.includes('booking=')?raw.split('booking=')[1].split('&')[0]:raw.trim();mutate('v8_claim',{p_token:token});};
-setInterval(()=>{if(db&&visitorSession&&!busy)refreshCenter();},60000);
-initialize();
+function friendly(error) {
+  const message = error?.message || '';
+  if (/[\u3400-\u9fff]/.test(message)) return message;
+  if (error?.code === 'PGRST202' || /schema cache|function .* does not exist/i.test(message)) {
+    return '数据库尚未升级，请在 Supabase 执行 upgrade-v9.sql 后刷新。';
+  }
+  if (/email not confirmed/i.test(message)) return '请先打开确认邮件验证邮箱，再登录。';
+  if (/email address not authorized/i.test(message)) return '网站暂时无法向此邮箱发送验证邮件，请联系站点管理者检查邮件配置。';
+  if (/invalid login/i.test(message)) return '邮箱或密码不正确。';
+  if (/signup.*disabled/i.test(message)) return '此站尚未开放注册，请联系站点管理者开启邮箱注册。';
+  if (/weak password|password should/i.test(message)) return '密码不符合要求，请换一个更长、更复杂的密码。';
+  if (error?.status === 429) return '操作过于频繁，请稍后重试。';
+  if ([401, 403].includes(error?.status)) return '登录状态已失效或权限不足，请重新登录。';
+  return '操作失败，请稍后重试。';
+}
+async function request(path, body, token) {
+  const headers = { apikey: KEY };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    let response;
+    try {
+      response = await fetch(PROJECT_URL + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers, body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal, cache: 'no-store'
+      });
+    } catch {
+      throw Error('无法连接 Supabase，请检查网络后重试。');
+    }
+    let raw;
+    try { raw = await response.text(); } catch { throw Error('网络连接中断，请重试。'); }
+    let data;
+    try { data = raw ? JSON.parse(raw) : null; } catch { throw Error('服务器返回异常，请稍后重试。'); }
+    if (response.ok) return data;
+    throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || data?.error), {
+      code: data?.code ?? data?.error_code, status: response.status
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function setSession(session) {
+  state.session = session;
+  sessionVersion++;
+  try {
+    if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {}
+}
+function normalize(session) {
+  return { ...session, expires_at: Number(session.expires_at) || Math.floor(Date.now() / 1000) + Number(session.expires_in || 3600) };
+}
+async function getToken() {
+  const session = state.session;
+  if (!session || session.expires_at > Date.now() / 1000 + 45) return session?.access_token;
+  if (!refreshing) {
+    const version = sessionVersion;
+    refreshing = request('/auth/v1/token?grant_type=refresh_token', { refresh_token: session.refresh_token })
+      .then(result => { if (version === sessionVersion) setSession(normalize(result)); })
+      .catch(error => {
+        if (version !== sessionVersion) return;
+        if ([400, 401, 403].includes(error.status)) {
+          setSession(null);
+          state.selected = null;
+          state.booking = null;
+          state.center = null;
+          renderAuth();
+          status('accountStatus', '登录已过期，请重新登录。', true);
+          return;
+        }
+        throw error;
+      }).finally(() => { refreshing = null; });
+  }
+  await refreshing;
+  return state.session?.access_token;
+}
+async function rpc(name, args = {}, needsAccount = true) {
+  const token = await getToken();
+  if (needsAccount && !token) throw Error('请先登录。');
+  return request('/rest/v1/rpc/' + name, args, token);
+}
+function button(label, action) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = label;
+  b.addEventListener('click', action);
+  return b;
+}
+function card(root, text, actions = []) {
+  const element = document.createElement('div');
+  element.className = 'card';
+  element.textContent = text;
+  for (const [label, action] of actions) element.append(button(label, action));
+  root.append(element);
+}
+function addOptions(id, values, label, initial) {
+  $(id).replaceChildren(...values.map(value => new Option(label(value), value)));
+  $(id).value = initial;
+}
+const durationLabel = n => n < 60 ? n + '分钟' : Math.floor(n / 60) + '小时' + (n % 60 ? n % 60 + '分钟' : '');
+addOptions('duration', Array.from({length: 144}, (_, i) => (i + 1) * 30), durationLabel, 60);
+addOptions('openStart', halfHours, fmt, 540);
+addOptions('openEnd', [...halfHours, 1440], fmt, 720);
+for (const id of ['day', 'openDay', 'endDay']) {
+  $(id).value = $(id).min = today();
+  $(id).max = addDays(today(), 365);
+}
+
+function prepareCalendar(payload, from) {
+  const available = new Set();
+  for (const w of payload.windows || []) {
+    for (let minute = w.s; minute < w.e; minute += 30) available.add(minuteAt(w.day, minute));
+  }
+  return { ...payload, available, from };
+}
+function freeStarts(day, duration) {
+  const free = state.calendar?.available;
+  if (!free || state.calendar.state !== 'ready') return [];
+  const now = Date.now();
+  return halfHours.filter(start => {
+    const time = minuteAt(day, start);
+    if (time <= now) return false;
+    for (let minute = 0; minute < duration; minute += 30) {
+      if (!free.has(time + minute * 60000)) return false;
+    }
+    return true;
+  });
+}
+function openDate(day) {
+  if (writing) return;
+  $('day').value = day;
+  state.selected = null;
+  state.booking = null;
+  status('bookingStatus', '');
+  if (state.calendar && day >= state.calendar.from && day < addDays(state.calendar.from, 15)) renderCalendar();
+  else loadCalendar();
+}
+function chooseSlot(slot) {
+  if (writing) return;
+  state.selected = slot;
+  state.booking = null;
+  status('bookingStatus', '');
+  renderCalendar();
+  if (state.session) $('nick').focus();
+}
+function renderCalendar() {
+  const calendar = state.calendar;
+  const controls = $('calendarControls');
+  controls.hidden = calendar?.state !== 'ready';
+  if (controls.hidden) return;
+  const day = $('day').value;
+  const duration = Number($('duration').value);
+  const starts = freeStarts(day, duration);
+  $('slots').replaceChildren();
+  for (const start of starts) {
+    const slot = { day, s: start, e: start + duration };
+    const b = button(fmt(start), () => chooseSlot(slot));
+    b.setAttribute('aria-pressed', String(state.selected?.day === day && state.selected.s === start && !state.selected.queue));
+    $('slots').append(b);
+  }
+  if (!starts.length) $('slots').textContent = '这一天没有符合所选时长的可预约时段。';
+
+  $('otherDays').replaceChildren();
+  for (let i = 0; i < 15; i++) {
+    const date = addDays(calendar.from, i);
+    if ($('day').max < date || !freeStarts(date, duration).length) continue;
+    const b = button(dayLabel(date), () => openDate(date));
+    b.setAttribute('aria-pressed', String(date === day));
+    $('otherDays').append(b);
+  }
+
+  const queue = calendar.queue || [];
+  $('queueBox').hidden = !state.session || !queue.length;
+  $('queueSlots').replaceChildren();
+  for (const item of queue) {
+    card($('queueSlots'), range(item.day, item.s, item.e) + ' · ' + item.count + '/3 人申请', [
+      ['申请插队', () => chooseSlot({ ...item, queue: true })]
+    ]);
+  }
+  renderBooking();
+}
+function renderBooking() {
+  const selection = state.selected;
+  $('bookingForm').hidden = !selection;
+  $('signInToBook').hidden = Boolean(state.session);
+  $('bookingFields').hidden = !state.session;
+  $('selectedTime').textContent = selection ? '已选择 ' + range(selection.day, selection.s, selection.e) : '';
+  $('bookingLegend').textContent = selection?.queue ? '填写插队申请' : '填写预约信息';
+  $('submit').textContent = selection?.queue ? '提交插队申请' : '确认预约';
+  $('submit').disabled = writing || !state.session || !selection || state.calendar?.state !== 'ready';
+  $('day').disabled = writing;
+  $('duration').disabled = writing;
+}
+async function loadCalendar({ preserveBookingStatus = false } = {}) {
+  const version = ++calendarVersion;
+  $('refresh').disabled = true;
+  $('calendarControls').hidden = true;
+  status('calendarStatus', '正在读取开放时间…');
+  try {
+    if (share !== null && !isUUID(share)) throw Error('预约链接无效，请向对方索取新链接。');
+    const day = $('day').value;
+    const from = day >= today() && day < addDays(today(), 15) ? today() : day;
+    const data = await rpc('booking_v9_calendar', { p_share: share, p_day: from }, false);
+    if (version !== calendarVersion) return;
+    state.calendar = prepareCalendar(data, from);
+    const selection = state.selected;
+    if (selection && (selection.queue
+      ? !data.queue?.some(item => item.id === selection.id)
+      : !freeStarts(selection.day, selection.e - selection.s).includes(selection.s))) {
+      state.selected = null;
+      if (!state.booking && !preserveBookingStatus) status('bookingStatus', '所选时间已不可预约，请重新选择。', true);
+    }
+    const messages = {
+      ready: state.session ? '显示双方都有空的时段。' : '选择时间后，登录或注册即可预约。',
+      own: '这是你分享的日历。要预约别人，请打开对方发给你的链接。',
+      no_host: '打开对方发给你的链接即可预约，也可以登录后开放自己的时间。'
+    };
+    status('calendarStatus', messages[data.state] || '暂无开放时间。');
+    renderCalendar();
+  } catch (error) {
+    if (version !== calendarVersion) return;
+    state.calendar = null;
+    status('calendarStatus', friendly(error), true);
+    renderBooking();
+  } finally {
+    if (version === calendarVersion) $('refresh').disabled = false;
+  }
+}
+$('day').addEventListener('change', () => { if ($('day').checkValidity()) openDate($('day').value); });
+$('duration').addEventListener('change', () => {
+  state.selected = null;
+  state.booking = null;
+  status('bookingStatus', '');
+  renderCalendar();
+});
+$('refresh').addEventListener('click', loadCalendar);
+
+function renderAuth() {
+  const loggedIn = Boolean(state.session);
+  $('authForm').hidden = loggedIn;
+  $('center').hidden = !loggedIn;
+  $('availability').hidden = !loggedIn;
+  $('logout').hidden = !loggedIn;
+  $('accountEmail').textContent = state.session?.user?.email ?? '';
+  $('accountLink').textContent = loggedIn ? '我的日程' : '登录 / 注册';
+  if (!loggedIn) {
+    centerVersion++;
+    for (const id of ['records','history','competitions','inbox','windows']) $(id).replaceChildren();
+    $('shareBox').hidden = true;
+    $('shareLink').value = '';
+    $('share').textContent = '生成预约链接';
+  }
+  renderBooking();
+}
+function pendingSignup() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CHOICE_KEY));
+    return saved && Date.now() - saved.savedAt <= dayMs ? saved : null;
+  } catch {
+    return null;
+  }
+}
+function readPendingSelection() {
+  try {
+    const saved = pendingSignup();
+    if (!state.session || !saved || saved.share !== share || saved.email !== state.session.user?.email?.toLowerCase()) return;
+    localStorage.removeItem(CHOICE_KEY);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(saved.slot?.day || '')) return;
+    if (saved.slot.day < today() || saved.slot.day > $('day').max) return;
+    $('day').value = saved.slot.day;
+    $('duration').value = saved.slot.e - saved.slot.s;
+    state.selected = saved.slot;
+  } catch {}
+}
+function restoreInvite(saved) {
+  if (share !== null || !isUUID(saved.share)) return;
+  const url = new URL(location.href);
+  url.searchParams.set('host',saved.share);
+  history.replaceState(null,'',url);
+  share = saved.share;
+}
+async function begin() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  try {
+    try {
+      const stored = JSON.parse(localStorage.getItem(SESSION_KEY));
+      if (stored?.access_token && stored.refresh_token) state.session = stored;
+    } catch {}
+    if (hash.has('access_token') || hash.has('error_description')) {
+      history.replaceState(null, '', location.pathname + location.search);
+      if (hash.has('error_description')) throw Error('邮箱确认链接已过期或无效，请重新注册或登录。');
+      const token = hash.get('access_token');
+      const refresh = hash.get('refresh_token');
+      const signup = pendingSignup();
+      if (!token || !refresh || !signup || hash.get('type') !== 'signup') {
+        throw Error('请用已验证的邮箱和密码登录后继续。');
+      }
+      const user = await request('/auth/v1/user', undefined, token);
+      if (signup.email !== user.email?.toLowerCase()) throw Error('请用注册时填写的邮箱登录。');
+      setSession(normalize({access_token: token, refresh_token: refresh, expires_in: hash.get('expires_in'), user}));
+      restoreInvite(signup);
+      status('accountStatus', '邮箱已确认，登录成功。');
+    }
+    await getToken();
+  } catch (error) {
+    status('accountStatus', friendly(error), true);
+  }
+  readPendingSelection();
+  renderAuth();
+  await Promise.all([loadCalendar(), loadCenter(), isUUID(hash.get('booking')) ? openReceipt(hash.get('booking')) : null]);
+}
+async function authenticate(signup) {
+  if (authBusy || writing || !$('authForm').reportValidity()) return;
+  const email = $('email').value.trim();
+  const password = $('password').value;
+  if (signup && password.length < 8) {
+    status('accountStatus', '注册密码至少需要8位。', true);
+    return;
+  }
+  authBusy = true;
+  status('accountStatus', signup ? '正在注册…' : '正在登录…');
+  try {
+    const current = new URL(location.href);
+    current.hash = '';
+    const path = signup ? '/auth/v1/signup?redirect_to=' + encodeURIComponent(current.href) : '/auth/v1/token?grant_type=password';
+    if (signup) {
+      try { localStorage.setItem(CHOICE_KEY, JSON.stringify({share, slot:state.selected, email:email.toLowerCase(), savedAt:Date.now()})); } catch {}
+    }
+    const response = await request(path, {email, password});
+    if (!response?.access_token) {
+      status('accountStatus', '请打开邮箱里的确认链接。确认后，回到此预约链接继续。');
+      return;
+    }
+    $('password').value = '';
+    setSession(normalize(response));
+    readPendingSelection();
+    renderAuth();
+    status('accountStatus', '登录成功。');
+    await Promise.all([loadCalendar(), loadCenter()]);
+    if (state.selected && !state.selected.queue) $('visit').scrollIntoView();
+  } catch (error) {
+    status('accountStatus', friendly(error), true);
+  } finally {
+    authBusy = false;
+  }
+}
+$('authForm').addEventListener('submit', event => { event.preventDefault(); authenticate(false); });
+$('signup').addEventListener('click', () => authenticate(true));
+$('logout').addEventListener('click', async () => {
+  if (authBusy || writing) return;
+  authBusy = true;
+  try {
+    const token = await getToken();
+    if (token) await request('/auth/v1/logout?scope=local', {}, token);
+  } catch (error) {
+    status('accountStatus', friendly(error), true);
+    authBusy = false;
+    return;
+  }
+  setSession(null);
+  state.center = state.selected = state.booking = state.receipt = null;
+  calendarVersion++;
+  receiptVersion++;
+  $('receipt').hidden = true;
+  $('receiptLink').value = '';
+  if (location.hash.startsWith('#booking=')) history.replaceState(null,'',location.pathname+location.search);
+  for (const id of ['nick','place','reason','password']) $(id).value = '';
+  renderAuth();
+  status('accountStatus', '已退出登录。');
+  status('bookingStatus', '');
+  status('availabilityStatus', '');
+  authBusy = false;
+  await loadCalendar();
+});
+
+function secureToken() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const values = crypto.getRandomValues(new Uint8Array(16));
+  values[6] = (values[6] & 15) | 64;
+  values[8] = (values[8] & 63) | 128;
+  const hex = Array.from(values, value => value.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+function receiptFor(token) {
+  const link = new URL(location.href);
+  link.search = '';
+  link.hash = 'booking=' + token;
+  return link.href;
+}
+async function openReceipt(token, reveal = false) {
+  const version = ++receiptVersion;
+  state.receipt = token;
+  $('receipt').hidden = false;
+  $('receiptLink').value = receiptFor(token);
+  status('receiptStatus', '正在查询…');
+  if (reveal) $('receipt').scrollIntoView({behavior:'smooth'});
+  try {
+    const row = await rpc('lookup_booking', {p_token: token}, false);
+    if (version !== receiptVersion) return;
+    const outcome = row?.cancel_reason === '被人插队' ? '预约失败回执：被人插队'
+      : row?.status === 'cancelled' ? '已取消：' + row.cancel_reason : '预约已确认';
+    status('receiptStatus', row ? recordText(row) + '\n' + outcome : '暂未查到预约，可以稍后刷新查询。');
+  } catch (error) {
+    if (version === receiptVersion) status('receiptStatus', friendly(error), true);
+  }
+}
+async function copy(id, statusId) {
+  try {
+    await navigator.clipboard.writeText($(id).value);
+    status(statusId, '链接已复制。');
+  } catch {
+    $(id).focus();
+    $(id).select();
+    status(statusId, '链接已选中，请手动复制。');
+  }
+}
+$('copyReceipt').addEventListener('click', () => copy('receiptLink','pageStatus'));
+$('checkReceipt').addEventListener('click', () => { if (state.receipt) openReceipt(state.receipt); });
+
+$('bookingForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const slot = state.selected;
+  if (writing || !slot || !state.session || state.calendar?.state !== 'ready') return;
+  const details = { p_nick: $('nick').value.trim(), p_place: $('place').value.trim(), p_reason: $('reason').value.trim() };
+  if (Object.values(details).some(value => !value)) {
+    status('bookingStatus','请填写昵称、地点和事由。',true);
+    return;
+  }
+  writing = true;
+  renderBooking();
+  status('bookingStatus', '正在提交…');
+  try {
+    if (slot.queue) {
+      await rpc('booking_v9_queue', {p_share:share,p_id:slot.id,...details});
+    } else {
+      const args = {p_share:share,p_day:slot.day,p_s:slot.s,p_e:slot.e,...details};
+      const signature = JSON.stringify(args);
+      if (state.booking?.signature !== signature) state.booking = {signature,token:secureToken()};
+      const token = await rpc('booking_v9_book', {...args,p_token:state.booking.token});
+      state.booking = null;
+      void openReceipt(token, true);
+    }
+    state.selected = null;
+    $('bookingForm').reset();
+    status('bookingStatus', slot.queue ? '插队申请已提交，可在个人账户查看状态。' : '预约成功，双方都能在个人日程中查看。');
+    await Promise.all([loadCalendar(),loadCenter()]);
+  } catch (error) {
+    status('bookingStatus', friendly(error), true);
+    if (slot.queue && error.code === 'P0001') await loadCalendar({preserveBookingStatus:true});
+    if (!slot.queue && state.booking && !error.status) void openReceipt(state.booking.token, true);
+  } finally {
+    writing = false;
+    renderBooking();
+  }
+});
+
+const recordText = row => range(row.day,row.s,row.e) + '\n昵称：' + row.nick +
+  '\n地点：' + (row.place || '旧记录未填写') + '\n事由：' + row.reason;
+function renderCenter() {
+  const center = state.center;
+  if (!center) return;
+  $('shareBox').hidden = !center.share;
+  $('share').textContent = center.share ? '复制预约链接' : '生成预约链接';
+  if (center.share) {
+    const url = new URL(location.pathname,location.origin);
+    url.searchParams.set('host',center.share);
+    $('shareLink').value = url.href;
+  }
+  const records = $('records');
+  const history = $('history');
+  const competitions = $('competitions');
+  const windows = $('windows');
+  const inbox = $('inbox');
+  for (const element of [records, history, competitions, windows, inbox]) element.replaceChildren();
+  for (const row of center.bookings) {
+    const upcoming = minuteAt(row.day,row.e) > Date.now();
+    const cancellable = minuteAt(row.day,row.s) > Date.now();
+    const direction = row.incoming ? '别人约我' : '我约别人';
+    card(upcoming ? records : history, direction + (upcoming ? '' : ' · 已结束') + '\n' + recordText(row),
+      cancellable ? [['取消预约', () => cancelBooking(row)]] : []);
+  }
+  for (const row of center.history) {
+    card(history, (row.cancel_reason === '被人插队' ? '预约失败回执' : '已取消') + '\n' + recordText(row) + '\n原因：' + row.cancel_reason);
+  }
+  for (const row of center.queue) {
+    const labels = {pending:'待审批',approved:'已获选',failed:'预约失败回执',withdrawn:'已撤回'};
+    const actions = row.status === 'pending' ? [['撤回申请', () => mutate('booking_v9_withdraw', {p_id:row.id},'accountStatus','已撤回申请。')]] : [];
+    card(history, '插队 · ' + (labels[row.status] || row.status) + '\n' + recordText(row) +
+      (row.detail ? '\n' + (row.status === 'failed' ? '原因：' : '') + row.detail : ''), actions);
+  }
+  $('competitionsBox').hidden = !center.competitions.length;
+  for (const item of center.competitions) {
+    const {booking,candidates} = item;
+    card(competitions,'原预约人\n' + recordText(booking), [['保留原预约', () => decide(booking.id,0)]]);
+    for (const candidate of candidates) {
+      card(competitions,'候选人\n' + recordText(candidate), [['选择此人', () => decide(booking.id,candidate.id)]]);
+    }
+  }
+  for (const window of center.windows) {
+    card(windows,range(window.day,window.s,window.e), [['关闭时段', () => {
+      if (confirm('关闭这个开放时段？已经确认的约见仍会保留。')) {
+        mutate('booking_v9_close',{p_id:window.id},'availabilityStatus','已关闭时段。');
+      }
+    }]]);
+  }
+  for (const item of center.messages) {
+    card(inbox,(item.read_at ? '' : '未读 · ') + item.body + '\n' + new Date(item.created_at).toLocaleString('zh-CN',{timeZone:zone}));
+  }
+  $('inboxTitle').textContent = '消息（' + center.messages.filter(item => !item.read_at).length + ' 条未读）';
+  for (const [root, empty] of [[records,'暂无即将开始的安排。'], [history,'暂无历史记录。'],
+    [windows,'还没有开放时段。可以在上方设置。'], [inbox,'暂无消息。']]) {
+    if (!root.children.length) root.textContent = empty;
+  }
+}
+async function loadCenter() {
+  const version = ++centerVersion;
+  if (!state.session) return;
+  if (!state.center) $('records').textContent = '正在读取个人日程…';
+  try {
+    const center = await rpc('booking_v9_center');
+    if (version !== centerVersion) return;
+    state.center = center;
+    renderCenter();
+  } catch (error) {
+    if (version === centerVersion) status('accountStatus',friendly(error),true);
+  }
+}
+async function mutate(name, args, target, success) {
+  if (writing || authBusy) return;
+  writing = true;
+  renderBooking();
+  status(target,'正在保存…');
+  try {
+    await rpc(name,args);
+    status(target,success);
+    await Promise.all([loadCenter(),loadCalendar()]);
+  } catch (error) {
+    status(target,friendly(error),true);
+  } finally {
+    writing = false;
+    renderBooking();
+  }
+}
+function cancelBooking(row) {
+  const reason = prompt('请填写取消原因（1至300字）。');
+  if (reason?.trim() && confirm('确认取消这个预约？')) {
+    mutate('booking_v9_cancel',{p_id:row.id,p_reason:reason.trim()},'accountStatus','预约已取消。');
+  }
+}
+function decide(id, winner) {
+  if (confirm('确认最终人选？其他候选人会收到结果通知。')) {
+    mutate('booking_v9_decide',{p_id:id,p_winner:winner},'accountStatus','已完成审批。');
+  }
+}
+$('refreshCenter').addEventListener('click',loadCenter);
+$('readMessages').addEventListener('click',() => mutate('booking_v9_read',{},'accountStatus','消息已标为已读。'));
+$('claim').addEventListener('click',() => {
+  const raw = prompt('粘贴旧预约查询链接或凭证。')?.trim();
+  if (!raw) return;
+  let token = raw;
+  try { token = new URLSearchParams(new URL(raw).hash.slice(1)).get('booking'); } catch {}
+  if (!isUUID(token)) { status('accountStatus','凭证格式不正确。',true); return; }
+  mutate('booking_v9_claim',{p_token:token},'accountStatus','已绑定旧预约。');
+});
+$('openDay').addEventListener('change',() => {
+  $('endDay').min = $('openDay').value;
+  if ($('endDay').value < $('openDay').value) $('endDay').value = $('openDay').value;
+});
+$('openForm').addEventListener('submit',event => {
+  event.preventDefault();
+  mutate('booking_v9_open',{
+    p_day:$('openDay').value,p_s:Number($('openStart').value),
+    p_end_day:$('endDay').value,p_e:Number($('openEnd').value)
+  },'availabilityStatus','已保存开放时段，其他人可通过你的预约链接查看。');
+});
+$('share').addEventListener('click',async () => {
+  if (!state.center?.share) await mutate('booking_v9_share',{},'availabilityStatus','已生成预约链接。');
+  if (state.center?.share) await copy('shareLink','availabilityStatus');
+});
+begin();
